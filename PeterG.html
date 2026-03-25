@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Peter's Guilt | Final Visualizer</title>
+    <style>
+        body { 
+            margin: 0; 
+            background: #000; 
+            overflow: hidden; 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            color: #fff; 
+            user-select: none;
+        }
+        #master-canvas { 
+            position: absolute; 
+            top: 0; 
+            left: 0; 
+            width: 100vw; 
+            height: 100vh; 
+            z-index: 5; 
+        }
+        #intro-overlay {
+            position: absolute; 
+            top: 0; 
+            left: 0; 
+            width: 100vw; 
+            height: 100vh;
+            z-index: 10; 
+            background: radial-gradient(circle at center, rgba(30,10,10,0.95) 0%, rgba(0,0,0,1) 100%);
+            display: flex; 
+            flex-direction: column; 
+            justify-content: center; 
+            align-items: center;
+            transition: opacity 1s ease-in-out;
+            backdrop-filter: blur(10px);
+        }
+        .title {
+            font-size: 3rem;
+            font-weight: 800;
+            letter-spacing: 15px;
+            color: #fff;
+            text-transform: uppercase;
+            margin-bottom: 2rem;
+            text-shadow: 0 0 20px rgba(255, 50, 50, 0.8);
+            animation: pulse-glow 2s infinite alternate;
+        }
+        @keyframes pulse-glow {
+            from { text-shadow: 0 0 10px rgba(255, 50, 50, 0.5), 0 0 20px rgba(255, 50, 50, 0.5); }
+            to { text-shadow: 0 0 20px rgba(255, 50, 50, 1), 0 0 40px rgba(200, 20, 20, 1); }
+        }
+        #play-btn {
+            padding: 15px 50px; 
+            background: transparent;
+            color: #fff; 
+            border: 2px solid rgba(255, 50, 50, 0.8);
+            border-radius: 30px; 
+            font-size: 1.2rem; 
+            font-weight: 600; 
+            cursor: pointer; 
+            text-transform: uppercase; 
+            letter-spacing: 5px;
+            box-shadow: inset 0 0 15px rgba(255, 50, 50, 0.4), 0 0 20px rgba(255, 50, 50, 0.4);
+            transition: all 0.3s ease;
+            outline: none;
+        }
+        #play-btn:hover {
+            background: rgba(255, 50, 50, 0.2);
+            box-shadow: inset 0 0 25px rgba(255, 50, 50, 0.8), 0 0 40px rgba(255, 50, 50, 0.6);
+            transform: scale(1.05);
+        }
+        #loading-text {
+            margin-bottom: 20px;
+            font-size: 1rem;
+            letter-spacing: 2px;
+            color: #aaa;
+        }
+        #rec-indicator {
+            position: absolute;
+            top: 20px;
+            right: 30px;
+            color: red;
+            font-size: 1.5rem;
+            font-weight: bold;
+            letter-spacing: 2px;
+            z-index: 100;
+            text-shadow: 0 0 10px red;
+            animation: flash 1s infinite alternate;
+        }
+        @keyframes flash {
+            from { opacity: 1; }
+            to { opacity: 0; }
+        }
+        .hidden {
+            display: none !important;
+        }
+        .fade-out {
+            opacity: 0 !important;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="master-canvas"></canvas>
+
+    <div id="intro-overlay">
+        <div class="title">PETER'S GUILT</div>
+        <div id="loading-text">Loading Assets...</div>
+        <button id="play-btn" class="hidden">START & RECORD (WEBM)</button>
+    </div>
+    
+    <div id="rec-indicator" class="hidden">● REC</div>
+
+    <script>
+        const canvas = document.getElementById('master-canvas');
+        const ctx = canvas.getContext('2d');
+        const overlay = document.getElementById('intro-overlay');
+        const playBtn = document.getElementById('play-btn');
+        const loadingText = document.getElementById('loading-text');
+
+        let audioCtx, analyser, dataArray, audio;
+        let shards = [];
+        let particles = [];
+        let bgImg = new Image();
+        let logoImg = new Image();
+        
+        // Configuration
+        const bgPath = "Background1.png";
+        const logoPath = "cross2.png";
+        const audioPath = "Mastered_Peter'sGuiltMixFromStems.wav";
+        
+        let assetsLoaded = 0;
+        const totalAssets = 3;
+        
+        // Recording Variables
+        let mediaRecorder;
+        let recordedChunks = [];
+        const recIndicator = document.getElementById('rec-indicator');
+
+        function assetLoaded() {
+            assetsLoaded++;
+            if (assetsLoaded === totalAssets) {
+                loadingText.classList.add('hidden');
+                playBtn.classList.remove('hidden');
+            }
+        }
+
+        function init() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', init);
+        init();
+
+        // Load Background
+        bgImg.src = bgPath;
+        bgImg.onload = assetLoaded;
+        bgImg.onerror = () => { console.error("Failed to load background"); assetLoaded(); };
+
+        // Load Logo
+        logoImg.src = logoPath;
+        logoImg.onload = () => {
+            analyzeLogo();
+            assetLoaded();
+        };
+        logoImg.onerror = () => { console.error("Failed to load logo"); assetLoaded(); };
+
+        // Load Audio Element
+        audio = new Audio();
+        audio.src = audioPath;
+        audio.oncanplaythrough = () => {
+            // Avoid triggering multiple times
+            if (!audio.hasLoaded) {
+                audio.hasLoaded = true;
+                assetLoaded();
+            }
+        };
+        audio.onerror = () => { console.error("Failed to load audio"); assetLoaded(); };
+
+        function analyzeLogo() {
+            shards = [];
+            const temp = document.createElement('canvas'); 
+            const tCtx = temp.getContext('2d');
+            
+            // Set size for analysis
+            const h = Math.min(600, window.innerHeight * 0.7); 
+            const aspect = logoImg.width / logoImg.height; 
+            const w = h * aspect;
+            
+            temp.width = w; 
+            temp.height = h;
+            tCtx.drawImage(logoImg, 0, 0, w, h);
+            
+            let data;
+            try {
+                data = tCtx.getImageData(0, 0, w, h).data;
+            } catch(e) {
+                console.warn("CORS issue preventing getImageData. Running in minimal mode.");
+                return;
+            }
+
+            // Scatter points based on pixel data
+            const step = 6; // Grid step for particles
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+            const offsetX = centerX - w / 2;
+            const offsetY = centerY - h / 2;
+            
+            for (let y = 0; y < h; y += step) { 
+                for (let x = 0; x < w; x += step) {
+                    const i = (y * w + x) * 4;
+                    // If pixel is semi-opaque and bright enough
+                    if (data[i+3] > 50 && (data[i] + data[i+1] + data[i+2]) > 100) { 
+                        // Target position
+                        const tx = x + offsetX;
+                        const ty = y + offsetY;
+                        
+                        shards.push({
+                            ox: tx,                 // Original X
+                            oy: ty,                 // Original Y
+                            x: tx + (Math.random()-0.5)*1000, // Start randomized
+                            y: ty + (Math.random()-0.5)*1000,
+                            vx: 0,
+                            vy: 0,
+                            mass: Math.random() * 0.5 + 0.5,
+                            color: `rgba(${data[i]}, ${data[i+1]}, ${data[i+2]}, 0.8)`,
+                            angle: Math.atan2(ty - centerY, tx - centerX)
+                        });
+                    }
+                }
+            }
+        }
+
+        // Floating ambient particles
+        for(let i=0; i<150; i++) {
+            particles.push({
+                x: Math.random() * window.innerWidth,
+                y: Math.random() * window.innerHeight,
+                z: Math.random() * 2 + 0.1,
+                vx: (Math.random() - 0.5) * 0.5,
+                vy: (Math.random() - 0.5) * 0.5,
+               // Color ranging from white to red/orange
+                color: Math.random() > 0.8 ? '#ff4a4a' : '#ffffff'
+            });
+        }
+
+        playBtn.onclick = () => {
+            overlay.classList.add('fade-out');
+            setTimeout(() => overlay.style.display = 'none', 1000);
+            
+            // Audio Context Setup
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            audioCtx = new AudioContext();
+            analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 2048;
+            analyser.smoothingTimeConstant = 0.85;
+            
+            const source = audioCtx.createMediaElementSource(audio);
+            const audioDestination = audioCtx.createMediaStreamDestination();
+            
+            // Connect to visualizer analyzer and to speakers/destination
+            source.connect(analyser); 
+            analyser.connect(audioCtx.destination);
+            // Also route audio to our recording destination
+            analyser.connect(audioDestination);
+            
+            dataArray = new Uint8Array(analyser.frequencyBinCount);
+            
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+            
+            // Setup MediaRecorder (Canvas + Audio)
+            const canvasStream = canvas.captureStream(60); // 60 FPS
+            const audioStream = audioDestination.stream;
+            const combinedStream = new MediaStream([
+                ...canvasStream.getVideoTracks(), 
+                ...audioStream.getAudioTracks()
+            ]);
+            
+            // Try to use ultra high quality VP9, fallback to default webm if unsupported
+            let options = { mimeType: 'video/webm; codecs=vp9', videoBitsPerSecond: 25000000 };
+            if (!MediaRecorder.isTypeSupported(options.mimeType)) {
+                options = { mimeType: 'video/webm', videoBitsPerSecond: 25000000 };
+            }
+            
+            mediaRecorder = new MediaRecorder(combinedStream, options);
+            mediaRecorder.ondataavailable = (e) => {
+                if (e.data.size > 0) recordedChunks.push(e.data);
+            };
+            
+            mediaRecorder.onstop = () => {
+                recIndicator.classList.add('hidden');
+                overlay.style.display = 'flex';
+                overlay.classList.remove('fade-out');
+                overlay.innerHTML = '<div class="title" style="font-size: 2rem;">PROCESSING VIDEO...</div>';
+                
+                const blob = new Blob(recordedChunks, { type: 'video/webm' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = "PetersGuilt_Visualizer_Final.webm";
+                document.body.appendChild(a);
+                a.click();
+                setTimeout(() => {
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    overlay.innerHTML = '<div class="title" style="font-size: 2rem; color: #44ff44;">DOWNLOAD COMPLETE</div>';
+                }, 100);
+            };
+            
+            audio.play(); 
+            // Start recording instantly alongside the audio
+            mediaRecorder.start();
+            recIndicator.classList.remove('hidden');
+            
+            // Stop exactly when the audio finishes
+            audio.onended = () => {
+                mediaRecorder.stop();
+            };
+            
+            animate();
+        };
+
+        function getAudioData() {
+            if (!analyser) return { bass: 0, mid: 0, treble: 0, raw: [] };
+            analyser.getByteFrequencyData(dataArray);
+            
+            let bass = 0, mid = 0, treble = 0;
+            // Map 1024 bins to frequency bands roughly
+            for(let i=0; i<10; i++) bass += dataArray[i];
+            for(let i=10; i<100; i++) mid += dataArray[i];
+            for(let i=100; i<300; i++) treble += dataArray[i];
+            
+            return {
+                bass: bass / 10,
+                mid: mid / 90,
+                treble: treble / 200,
+                raw: dataArray
+            };
+        }
+
+        let time = 0;
+        let bassHistory = [];
+        let averageBass = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+            time += 0.01;
+            
+            const audioData = getAudioData();
+            const bass = audioData.bass;
+            const mid = audioData.mid;
+            
+            // Rolling average for bass to handle persistently loud tracks
+            bassHistory.push(bass);
+            if(bassHistory.length > 60) bassHistory.shift(); // Roughly 1 second of history
+            averageBass = bassHistory.reduce((a, b) => a + b) / bassHistory.length;
+            
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw Background with audio-reactive scale and color burn
+            if (bgImg.complete && bgImg.naturalWidth !== 0) {
+                ctx.save();
+                const scale = Math.max(canvas.width / bgImg.width, canvas.height / bgImg.height);
+                // Pulse effect
+                const pulseScale = scale * (1 + (bass * 0.0003));
+                
+                ctx.translate(canvas.width/2, canvas.height/2);
+                ctx.scale(pulseScale, pulseScale);
+                
+                ctx.globalAlpha = 0.6 + (bass * 0.001); // Slightly brighten on bass
+                ctx.drawImage(bgImg, -bgImg.width/2, -bgImg.height/2);
+                
+                // Add a cinematic red tint on heavy bass hits
+                if (bass > 200) {
+                    ctx.globalCompositeOperation = 'screen';
+                    ctx.fillStyle = `rgba(150, 0, 0, ${(bass - 200) * 0.005})`;
+                    ctx.fillRect(-bgImg.width/2, -bgImg.height/2, bgImg.width, bgImg.height);
+                }
+                ctx.restore();
+            }
+
+            // Draw Audio Spectrum Ring
+            ctx.save();
+            ctx.translate(canvas.width/2, canvas.height/2);
+            ctx.rotate(time * 0.2); // Slow rotation
+            
+            const numBars = 120;
+            const radius = 250 + (bass * 0.5); // Radius expands heavily with bass
+            const barWidth = (2 * Math.PI * radius) / numBars * 0.8;
+            
+            for (let i = 0; i < numBars; i++) {
+                // Grab matching frequency data
+                const freqIndex = Math.floor((i / numBars) * 150); // focus on lower/mids
+                const val = audioData.raw[freqIndex] || 0;
+                const angle = (i / numBars) * Math.PI * 2;
+                
+                // Apply an exponential curve to increase dynamic range for loud songs
+                const normalizedVal = val / 255;
+                // Squaring/Cubing pushes mid-volume down but keeps peaks high, restoring visual dynamics
+                const dynamicVal = Math.pow(normalizedVal, 3.5) * 255; 
+                
+                const barHeight = dynamicVal * 0.9 + 5;
+                
+                ctx.save();
+                ctx.rotate(angle);
+                ctx.translate(0, -radius);
+                
+                // Cinematic glow for bars
+                ctx.shadowBlur = 10 + (dynamicVal * 0.05);
+                ctx.shadowColor = `hsl(${10 + dynamicVal*0.2}, 100%, 50%)`; // Red/orange to yellowish glow
+                ctx.fillStyle = `rgba(255, 255, 255, ${0.3 + dynamicVal/512})`;
+                
+                // Mirrored bars (inwards and outwards)
+                ctx.beginPath();
+                ctx.roundRect(-barWidth/2, -barHeight, barWidth, barHeight * 1.5, barWidth/2);
+                ctx.fill();
+                
+                ctx.restore();
+            }
+            ctx.restore();
+
+            // Render Logo Particles (Shards)
+            // If CORS blocked getImageData, fallback is used below or it skips
+            if (shards.length > 0) {
+                // Determine blast force dynamically using our rolling average
+                // Require the bass to be at least 15 above the average, AND above an absolute floor
+                const isBlast = bass > 210 && (bass - averageBass > 15); 
+                const blastForce = isBlast ? (bass * 0.05) : 0;
+                
+                ctx.globalCompositeOperation = 'lighter';
+                
+                shards.forEach(s => {
+                    // Force moving particles
+                    let dx = s.ox - s.x;
+                    let dy = s.oy - s.y;
+                    let distance = Math.sqrt(dx*dx + dy*dy);
+                    
+                    // Spring towards original position
+                    let restoreForce = 0.08;
+                    s.vx += dx * restoreForce;
+                    s.vy += dy * restoreForce;
+                    
+                    // Friction
+                    s.vx *= 0.85;
+                    s.vy *= 0.85;
+                    
+                    // Bass Blast: push away from center
+                    if (isBlast) {
+                        s.vx += Math.cos(s.angle) * blastForce * s.mass;
+                        s.vy += Math.sin(s.angle) * blastForce * s.mass;
+                        // Add some chaotic noise
+                        s.vx += (Math.random() - 0.5) * 10;
+                        s.vy += (Math.random() - 0.5) * 10;
+                    }
+                    
+                    // Update pos
+                    s.x += s.vx;
+                    s.y += s.vy;
+                    
+                    // Render particle
+                    ctx.fillStyle = s.color;
+                    const pSize = isBlast ? 4 * s.mass : 2 * s.mass;
+                    
+                    // Shimmer Effect Math
+                    let shimmerAlpha = 0;
+                    let shimmerGlow = 0;
+                    
+                    // Only apply shimmer when particles are resting in their original shape
+                    if (!isBlast && distance < 5) {
+                        // Create a diagonal wave over time based on the particle's original coordinates
+                        const wave = Math.sin((s.ox - s.oy) * 0.015 + time * 5);
+                        if (wave > 0.9) {
+                            // Map wave top (0.9 to 1.0) into intensity (0.0 to 1.0)
+                            const intensity = (wave - 0.9) * 10; 
+                            shimmerAlpha = intensity * 0.8;
+                            shimmerGlow = intensity * 25; // Create a strong glowing edge
+                        }
+                    }
+                    
+                    // Assign Glows
+                    if (isBlast || distance > 50) {
+                        ctx.shadowBlur = 10;
+                        ctx.shadowColor = s.color;
+                    } else if (shimmerGlow > 0) {
+                        ctx.shadowBlur = shimmerGlow;
+                        ctx.shadowColor = '#ffffff'; // Starlight white shimmer
+                    } else {
+                        ctx.shadowBlur = 0;
+                    }
+                    
+                    // Draw base particle
+                    ctx.fillRect(s.x, s.y, pSize, pSize);
+                    
+                    // Draw bright white core for the shimmer
+                    if (shimmerAlpha > 0) {
+                        ctx.fillStyle = `rgba(255, 255, 255, ${shimmerAlpha})`;
+                        ctx.fillRect(s.x, s.y, pSize, pSize);
+                    }
+                });
+                
+                // CRITICAL FIX: Reset the shadow state so the immense glow from the final
+                // shimmering particle doesn't accidentally bleed onto the whole background!
+                ctx.shadowBlur = 0;
+                ctx.shadowColor = 'transparent';
+                ctx.globalCompositeOperation = 'source-over';
+            } else if (logoImg.complete && logoImg.naturalWidth !== 0 && shards.length === 0) {
+                // Fallback if no shards (e.g. CORS block)
+                ctx.save();
+                ctx.translate(canvas.width/2, canvas.height/2);
+                // Pulse logo with bass
+                const logoScale = 1 + (bass * 0.001);
+                ctx.scale(logoScale, logoScale);
+                
+                // Add glow to logo based on mid/highs
+                ctx.shadowBlur = mid * 0.5;
+                ctx.shadowColor = 'rgba(255, 50, 50, 0.8)';
+                
+                ctx.drawImage(logoImg, -logoImg.width/2, -logoImg.height/2);
+                ctx.restore();
+            }
+
+            // Draw floating ambient particles (Dust/Sparks)
+            particles.forEach(p => {
+                p.x += p.vx * (1 + bass*0.01);
+                p.y -= p.vy * (1 + bass*0.01) + 0.5; // Slowly float up
+                
+                // Screen wrap
+                if (p.y < 0) p.y = canvas.height;
+                if (p.x < 0) p.x = canvas.width;
+                if (p.x > canvas.width) p.x = 0;
+                
+                ctx.globalAlpha = Math.min(1, bass/150 + 0.2);
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.z * (1 + bass*0.01), 0, Math.PI*2);
+                ctx.fill();
+            });
+            ctx.globalAlpha = 1;
+        }
+    </script>
+</body>
+</html>
